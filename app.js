@@ -691,7 +691,7 @@ function getOrbrayDayInfo(dateStr) {
 
   if (cal.customDayOverrides && cal.customDayOverrides[dateStr]) {
     const ov = cal.customDayOverrides[dateStr];
-    return getDayTypeConfig(ov.type, ov.name);
+    return getDayTypeConfig(ov.type, cleanDayName(ov.type, ov.name));
   }
 
   if (cal.nationalHolidays && cal.nationalHolidays.includes(dateStr)) {
@@ -723,6 +723,17 @@ function getOrbrayDayInfo(dateStr) {
   }
 
   return getDayTypeConfig('NORMAL_WORKDAY');
+}
+
+// Workdays and Sundays never carry a custom name, and a name that is just another
+// type's default label (e.g. "Public holiday" left over after switching type) is dropped.
+const DAY_TYPE_DEFAULT_NAMES = ['public holiday', 'paid company holiday', 'special workday', 'working saturday', 'saturday off', 'sunday', 'bridge holiday', 'workday'];
+function cleanDayName(type, name) {
+  if (!name) return null;
+  if (type === 'NORMAL_WORKDAY' || type === 'SUNDAY') return null;
+  const t = String(name).trim();
+  if (!t || DAY_TYPE_DEFAULT_NAMES.includes(t.toLowerCase())) return null;
+  return t;
 }
 
 function getDayTypeConfig(type, customName = null) {
@@ -2135,7 +2146,7 @@ function openEditDayModal(dateStr) {
   const cal = allCalendars[activeYearCE] || allCalendars['2026'];
   const override = cal.customDayOverrides ? cal.customDayOverrides[dateStr] : null;
 
-  nameInput.value = override ? (override.name || '') : (dayInfo.type !== 'NORMAL_WORKDAY' ? dayInfo.name : '');
+  nameInput.value = cleanDayName(dayInfo.type, override ? override.name : dayInfo.name) || '';
   onModalDayTypeSelectChange();
 
   modal.style.display = 'flex';
@@ -2168,7 +2179,7 @@ function saveDayStatusFromModal() {
 
   cal.customDayOverrides[dateStr] = {
     type: newType,
-    name: holidayName || null
+    name: cleanDayName(newType, holidayName)
   };
 
   saveCalendarsToStorage();
