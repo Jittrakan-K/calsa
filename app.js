@@ -36,6 +36,27 @@ const DEFAULT_CALENDAR_2026 = {
   customDayOverrides: {}
 };
 
+// ปฏิทิน Orbray 2570 / 2027 (จากปฏิทินบริษัท) — ปีนี้เลิกงาน 17:30
+const DEFAULT_CALENDAR_2027 = {
+  yearCE: 2027,
+  yearBE: 2570,
+  title: '2570 / 2027',
+  workEndTime: '17:30',
+  nationalHolidays: [
+    '2027-01-01', '2027-02-22', '2027-04-12', '2027-04-13', '2027-04-14',
+    '2027-04-15', '2027-05-03', '2027-05-21', '2027-06-04', '2027-07-19',
+    '2027-07-28', '2027-08-12', '2027-10-13', '2027-12-06', '2027-12-29',
+    '2027-12-31'
+  ],
+  memorialHolidays: ['2027-09-18', '2027-12-30'],
+  bridgeHolidays: ['2027-04-16', '2027-10-16'],
+  orbrayWorkDays: [],
+  workingSaturdays: ['2027-01-16', '2027-01-30', '2027-04-03'],
+  customDayOverrides: {
+    '2027-10-16': { type: 'BRIDGE_HOLIDAY', name: 'Orbray day' }
+  }
+};
+
 // ==========================================================================
 // 2. ข้อมูลตัวอย่างจากไฟล์ Excel (21/08/2026 - 20/09/2026)
 // ==========================================================================
@@ -87,7 +108,8 @@ const DEFAULT_ORBRAY_COMPANY = {
   isDefault: true,
   createdAt: '2026-01-01',
   calendars: {
-    '2026': JSON.parse(JSON.stringify(DEFAULT_CALENDAR_2026))
+    '2026': JSON.parse(JSON.stringify(DEFAULT_CALENDAR_2026)),
+    '2027': JSON.parse(JSON.stringify(DEFAULT_CALENDAR_2027))
   }
 };
 
@@ -259,6 +281,12 @@ function loadStorageData() {
           allCompanies['orbray'].calendars = Object.assign({}, allCompanies['orbray'].calendars, legacyCals);
         }
       } catch (err) {}
+    }
+
+    // เพิ่มปฏิทิน Orbray 2027 ให้ข้อมูลเดิมที่ยังไม่มีปีนี้ (ไม่ทับปฏิทินที่ผู้ใช้สร้างเอง)
+    if (!allCompanies['orbray'].calendars) allCompanies['orbray'].calendars = {};
+    if (!allCompanies['orbray'].calendars['2027']) {
+      allCompanies['orbray'].calendars['2027'] = JSON.parse(JSON.stringify(DEFAULT_CALENDAR_2027));
     }
 
     // 2. โหลดรหัสบริษัทที่เปิดใช้งานอยู่
@@ -685,9 +713,19 @@ function generatePayrollPeriodsForYear(yearCE) {
   return periods;
 }
 
-function getOrbrayDayInfo(dateStr) {
+function getCalendarForDate(dateStr) {
   const yearCE = parseInt(dateStr.split('-')[0], 10);
-  const cal = allCalendars[yearCE] || allCalendars[activeYearCE] || (allCompanies[activeCompanyId] && allCompanies[activeCompanyId].calendars[yearCE]) || DEFAULT_CALENDAR_2026;
+  return allCalendars[yearCE] || allCalendars[activeYearCE] || (allCompanies[activeCompanyId] && allCompanies[activeCompanyId].calendars[yearCE]) || DEFAULT_CALENDAR_2026;
+}
+
+// เวลาเลิกงานปกติของวันนั้น ตั้งแยกตามปีปฏิทิน (ค่าเริ่มต้น 17:00)
+function getWorkEndTime(dateStr) {
+  const cal = dateStr ? getCalendarForDate(dateStr) : null;
+  return (cal && cal.workEndTime) || '17:00';
+}
+
+function getOrbrayDayInfo(dateStr) {
+  const cal = getCalendarForDate(dateStr);
 
   if (cal.customDayOverrides && cal.customDayOverrides[dateStr]) {
     const ov = cal.customDayOverrides[dateStr];
@@ -760,9 +798,21 @@ function getDayTypeConfig(type, customName = null) {
 // ==========================================================================
 // 6. การคำนวณ OT จากเวลาออกงาน
 // ==========================================================================
-function getOTFromTimeOut(timeOutStr) {
+const OT_BREAK_MINUTES = 20; // พักหลังเลิกงานก่อนเริ่มนับโอที (เลิก 17:30 → เริ่ม 17:50)
+
+function timeToMinutes(t) {
+  const [h, m] = String(t).trim().split(':').map(n => parseInt(n, 10));
+  return ((h < 8 ? h + 24 : h) * 60) + (m || 0); // ก่อน 08:00 คือหลังเที่ยงคืน
+}
+
+function getOTFromTimeOut(timeOutStr, workEndTime = '17:00') {
   if (!timeOutStr) return 0;
   const t = timeOutStr.trim();
+  if (workEndTime !== '17:00') {
+    const otMins = timeToMinutes(t) - timeToMinutes(workEndTime) - OT_BREAK_MINUTES;
+    return otMins > 0 ? Math.floor(otMins / 30) * 0.5 : 0;
+  }
+  // เลิก 17:00: คงตารางเดิมไว้ เพื่อไม่ให้ยอดงวดที่ผ่านมาเปลี่ยน
   switch (t) {
     case '17:00': return 0;
     case '17:30': return 0.5;
@@ -797,9 +847,10 @@ function updateRowOT(row) {
     return;
   }
   const dayInfo = getOrbrayDayInfo(row.date);
+  const workEndTime = getWorkEndTime(row.date);
 
   if (dayInfo.isWorkDay) {
-    row.ot = getOTFromTimeOut(row.outTime);
+    row.ot = getOTFromTimeOut(row.outTime, workEndTime);
     row.hol = 0;
     row.otHol = 0;
   } else {
@@ -810,27 +861,24 @@ function updateRowOT(row) {
     const effectiveH = h < 8 ? h + 24 : h;
     const totalMinutes = effectiveH * 60 + m;
 
-    const normalEndMinutes = 17 * 60;
+    const normalEndMinutes = timeToMinutes(workEndTime);
     const startMinutes = 8 * 60;
     const lunchStart = 12 * 60;
     const lunchEnd = 13 * 60;
 
-    if (totalMinutes <= normalEndMinutes) {
-      let workMins = 0;
-      if (totalMinutes <= lunchStart) {
-        workMins = totalMinutes - startMinutes;
-      } else if (totalMinutes <= lunchEnd) {
-        workMins = lunchStart - startMinutes;
-      } else {
-        workMins = (totalMinutes - startMinutes) - 60;
-      }
-      if (workMins < 0) workMins = 0;
-      row.hol = Math.floor((workMins / 60) * 2) / 2;
-      row.otHol = 0;
+    // ชั่วโมงวันหยุดนับถึงเวลาเลิกงานปกติ (17:00 = 8 ชม., 17:30 = 8.5 ชม.) ส่วนที่เกินเป็นโอทีวันหยุด
+    const holEnd = Math.min(totalMinutes, normalEndMinutes);
+    let workMins = 0;
+    if (holEnd <= lunchStart) {
+      workMins = holEnd - startMinutes;
+    } else if (holEnd <= lunchEnd) {
+      workMins = lunchStart - startMinutes;
     } else {
-      row.hol = 8.0;
-      row.otHol = getOTFromTimeOut(row.outTime);
+      workMins = (holEnd - startMinutes) - 60;
     }
+    if (workMins < 0) workMins = 0;
+    row.hol = Math.floor((workMins / 60) * 2) / 2;
+    row.otHol = totalMinutes > normalEndMinutes ? getOTFromTimeOut(row.outTime, workEndTime) : 0;
   }
 
   row.otDay = (row.ot >= 1 || row.hol >= 1 || row.otHol >= 1) ? 1 : 0;
@@ -1058,7 +1106,7 @@ function onAttendanceToggleWorkDay(index, isChecked) {
     row.leaveType = '';
     row.inTime = '08:00';
     if (!row.outTime) {
-      row.outTime = '17:00';
+      row.outTime = getWorkEndTime(row.date);
     }
     updateRowOT(row);
   } else {
@@ -1331,7 +1379,8 @@ function onAttEditModalWorkDayToggle(isChecked) {
   if (selectEl) {
     selectEl.disabled = !isChecked;
     if (isChecked && (!selectEl.value || selectEl.value === '')) {
-      selectEl.value = '17:00';
+      const editRow = currentAttendance[currentAttEditIndex];
+      selectEl.value = getWorkEndTime(editRow && editRow.date);
     }
   }
   if (hintEl) {
@@ -1413,7 +1462,7 @@ function autoFillNormalWorkdays(shouldSave = true) {
       row.come = 1;
       row.leaveType = '';
       row.inTime = '08:00';
-      row.outTime = '17:00';
+      row.outTime = getWorkEndTime(row.date);
       row.ot = 0;
       row.hol = 0;
       row.otHol = 0;
@@ -1471,7 +1520,7 @@ function generateAttendanceForPeriod(startStr, endStr) {
     rows.push({
       date: dStr,
       inTime: dayInfo.isWorkDay ? '08:00' : '',
-      outTime: dayInfo.isWorkDay ? '17:00' : '',
+      outTime: dayInfo.isWorkDay ? getWorkEndTime(dStr) : '',
       ot: 0,
       hol: 0,
       otHol: 0,
@@ -1792,6 +1841,8 @@ function renderOrbrayCalendarGrid() {
   const yearBE = cal.yearBE;
 
   setElText('calHeaderYear', `${yearCE}`);
+  const workEndSel = document.getElementById('calWorkEndSelect');
+  if (workEndSel) workEndSel.value = cal.workEndTime || '17:00';
 
   const activeComp = allCompanies[activeCompanyId] || allCompanies['orbray'];
   if (activeComp) {
@@ -1872,6 +1923,21 @@ function renderOrbrayCalendarGrid() {
     monthCard.innerHTML = html;
     grid.appendChild(monthCard);
   }
+}
+
+// เปลี่ยนเวลาเลิกงานของปีปฏิทินที่เปิดอยู่ แล้วคิดโอทีงวดปัจจุบันใหม่
+function onWorkEndTimeChange(val) {
+  const cal = allCalendars[activeYearCE];
+  if (!cal || !/^\d{2}:\d{2}$/.test(val)) return;
+  cal.workEndTime = val;
+  saveCalendarsToStorage();
+  currentAttendance.forEach(row => {
+    if (row.workDay && row.date.startsWith(`${activeYearCE}-`)) updateRowOT(row);
+  });
+  saveCurrentAttendance();
+  buildAttendanceTable();
+  recalculateSalary();
+  showToastNotification(`Work ends at ${val} for ${activeYearCE}`);
 }
 
 function updateYearSelectDropdown() {

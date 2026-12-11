@@ -712,6 +712,15 @@
                 <select id="calHeaderCompanySelect" class="cal-header-select" onchange="onRibbonCompanyChange(this.value)" title="Select company"></select>
                 <svg class="ic pill-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
               </label>
+              <label class="pill-select pill-select-sm">
+                <select id="calWorkEndSelect" class="cal-header-select" onchange="onWorkEndTimeChange(this.value)" aria-label="Normal end of work for this year" title="Normal end of work for this year (overtime starts 20 minutes later)">
+                  <option value="16:30">Work ends 16:30</option>
+                  <option value="17:00">Work ends 17:00</option>
+                  <option value="17:30">Work ends 17:30</option>
+                  <option value="18:00">Work ends 18:00</option>
+                </select>
+                <svg class="ic pill-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </label>
               <button type="button" class="btn btn-sm btn-outline-secondary" onclick="openAddCompanyModal()" title="Add company">
                 <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Company
               </button>
@@ -2060,7 +2069,7 @@
     </button>
   </nav>
 
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
   <script src="title-case.js?v=8"></script>
   <script src="select-menu.js?v=8"></script>
   <script src="profile-extras.js?v=8"></script>
